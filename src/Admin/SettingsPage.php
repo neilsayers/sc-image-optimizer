@@ -176,6 +176,7 @@ final class SettingsPage
             <div class="scio-progress" data-scio-progress hidden>
                 <div class="scio-progress__bar"><span data-scio-bar></span></div>
                 <p data-scio-status aria-live="polite"></p>
+                <ul class="scio-log" data-scio-log></ul>
             </div>
             <p class="description">Or from the command line: <code>wp media regenerate --yes</code></p>
             <h2>Using it in a theme</h2>

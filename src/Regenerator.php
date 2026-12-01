@@ -14,13 +14,21 @@ final class Regenerator
 {
     public const ACTION = 'scio_regenerate';
 
-    private const BATCH = 3;
-
     public function register(): void
     {
         \add_action('wp_ajax_'.self::ACTION, [$this, 'handle']);
     }
 
+    /**
+     * Two steps, both POSTs to the same action:
+     *   step=list → every image attachment ID + label, so the browser
+     *               can drive the run one image per request.
+     *   step=one  → regenerate the single attachment in `id`.
+     *
+     * One image per request keeps each call well inside host gateway
+     * limits (AVIF encoding a large original is slow), and means a
+     * failure only ever costs that one image.
+     */
     public function handle(): void
     {
         \check_ajax_referer(self::ACTION, 'nonce');
@@ -31,38 +39,67 @@ final class Regenerator
 
         require_once ABSPATH.'wp-admin/includes/image.php';
 
-        $offset = \max(0, (int) ($_POST['offset'] ?? 0));
+        if (($_POST['step'] ?? '') === 'list') {
+            $this->sendList();
+        }
 
-        $query = new \WP_Query([
+        $this->regenerateOne((int) ($_POST['id'] ?? 0));
+    }
+
+    private function sendList(): void
+    {
+        $ids = \get_posts([
             'post_type' => 'attachment',
             'post_status' => 'inherit',
             'post_mime_type' => 'image',
             'orderby' => 'ID',
             'order' => 'ASC',
-            'posts_per_page' => self::BATCH,
-            'offset' => $offset,
+            'posts_per_page' => -1,
             'fields' => 'ids',
-            'no_found_rows' => false,
         ]);
 
-        $errors = [];
+        $items = [];
 
-        foreach ($query->posts as $id) {
-            $error = $this->regenerate((int) $id);
-
-            if ($error) {
-                $errors[] = \get_the_title($id).': '.$error;
-            }
+        foreach ($ids as $id) {
+            $file = \get_attached_file($id);
+            $items[] = ['id' => (int) $id, 'name' => $file ? \wp_basename($file) : \get_the_title($id)];
         }
 
-        $processed = $offset + \count($query->posts);
+        \wp_send_json_success(['items' => $items]);
+    }
 
-        \wp_send_json_success([
-            'processed' => $processed,
-            'total' => (int) $query->found_posts,
-            'done' => \count($query->posts) < self::BATCH || $processed >= $query->found_posts,
-            'errors' => $errors,
-        ]);
+    private function regenerateOne(int $id): void
+    {
+        if ($id <= 0 || ! \wp_attachment_is_image($id)) {
+            \wp_send_json_error(['message' => 'Not an image attachment.']);
+        }
+
+        // A PHP fatal (e.g. out of memory on a huge original) would
+        // otherwise end the request with an HTML error page. Turn it
+        // into JSON so the browser can log it and skip to the next image.
+        \register_shutdown_function(static function (): void {
+            $error = \error_get_last();
+
+            if ($error && \in_array($error['type'], [E_ERROR, E_CORE_ERROR, E_COMPILE_ERROR, E_PARSE], true)) {
+                if (! \headers_sent()) {
+                    \header('Content-Type: application/json; charset=utf-8');
+                }
+
+                echo \wp_json_encode(['success' => false, 'data' => ['message' => 'PHP fatal: '.$error['message']]]);
+            }
+        });
+
+        try {
+            $error = $this->regenerate($id);
+        } catch (\Throwable $e) {
+            $error = $e->getMessage();
+        }
+
+        if ($error) {
+            \wp_send_json_error(['message' => $error]);
+        }
+
+        \wp_send_json_success(['id' => $id]);
     }
 
     /**

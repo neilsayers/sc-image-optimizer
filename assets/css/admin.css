@@ -6,3 +6,8 @@
 .scio-progress__bar { height: 10px; background: #dcdcde; border-radius: 5px; overflow: hidden; }
 .scio-progress__bar span { display: block; height: 100%; width: 0; background: #2271b1; transition: width .2s; }
 .scio-progress p { white-space: pre-line; }
+.scio-log { max-height: 320px; overflow: auto; margin: 8px 0 0; padding: 8px 12px; background: #fff; border: 1px solid #dcdcde; font: 12px/1.6 ui-monospace, monospace; }
+.scio-log:empty { display: none; }
+.scio-log li { margin: 0; }
+.scio-log .is-ok { color: #1d6f2b; }
+.scio-log .is-error { color: #b32d2e; font-weight: 600; }
